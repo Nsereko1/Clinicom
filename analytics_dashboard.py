@@ -5,10 +5,11 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 import numpy as np
-from datetime import datetime, timedelta
+from datetime import datetime
+import pandas as pd
 
 class AnalyticsDashboard:
-    """Advanced Analytics Dashboard for CLINICOM"""
+    """Advanced Analytics Dashboard for CLINICOM - Using REAL Data"""
     
     def __init__(self, parent, db_manager):
         self.parent = parent
@@ -88,23 +89,63 @@ class AnalyticsDashboard:
         elif analysis_type == "trends":
             self.show_trend_analytics()
     
-    def show_overview(self):
-        """Show overview dashboard"""
-        # Get data
+    def get_real_patient_data(self):
+        """Get real patient data from database"""
         patients = self.db.fetch_all("SELECT * FROM patients")
+        if patients:
+            df = pd.DataFrame(patients)
+            # Calculate ages from DOB
+            if 'dob' in df.columns:
+                df['age'] = df['dob'].apply(lambda x: self.calculate_age(x) if x else None)
+            return df
+        return pd.DataFrame()
+    
+    def get_real_appointment_data(self):
+        """Get real appointment data from database"""
         appointments = self.db.fetch_all("SELECT * FROM appointments")
+        if appointments:
+            return pd.DataFrame(appointments)
+        return pd.DataFrame()
+    
+    def get_real_invoice_data(self):
+        """Get real invoice data from database"""
         invoices = self.db.fetch_all("SELECT * FROM invoices")
+        if invoices:
+            return pd.DataFrame(invoices)
+        return pd.DataFrame()
+    
+    def calculate_age(self, dob):
+        """Calculate age from date of birth"""
+        try:
+            birth_date = datetime.strptime(dob, '%Y-%m-%d')
+            today = datetime.now()
+            age = today.year - birth_date.year - ((today.month, today.day) < (birth_date.month, birth_date.day))
+            return age
+        except:
+            return None
+    
+    def show_overview(self):
+        """Show overview dashboard with REAL data"""
+        # Get real data
+        patients_df = self.get_real_patient_data()
+        appointments_df = self.get_real_appointment_data()
+        invoices_df = self.get_real_invoice_data()
         doctors = self.db.fetch_all("SELECT * FROM doctors")
         
-        # KPI Cards
+        # KPI Cards with REAL data
         kpi_frame = tk.Frame(self.content_frame, bg='#f8f9fa')
         kpi_frame.pack(fill=tk.X, pady=5)
         
+        total_patients = len(patients_df)
+        total_appointments = len(appointments_df)
+        total_revenue = invoices_df['amount'].sum() if not invoices_df.empty and 'amount' in invoices_df.columns else 0
+        total_doctors = len(doctors)
+        
         kpis = [
-            ("👥 Patients", len(patients), "#24a3b7"),
-            ("📅 Appointments", len(appointments), "#fcc128"),
-            ("💰 Revenue", f"${sum(i.get('amount', 0) for i in invoices):,.0f}", "#25a94b"),
-            ("👨‍⚕️ Doctors", len(doctors), "#db2e45")
+            ("👥 Total Patients", total_patients, "#24a3b7"),
+            ("📅 Total Appointments", total_appointments, "#fcc128"),
+            ("💰 Total Revenue", f"${total_revenue:,.2f}", "#25a94b"),
+            ("👨‍⚕️ Total Doctors", total_doctors, "#db2e45")
         ]
         
         for i, (label, value, color) in enumerate(kpis):
@@ -123,28 +164,40 @@ class AnalyticsDashboard:
         charts_frame = tk.Frame(self.content_frame, bg='#f8f9fa')
         charts_frame.pack(fill=tk.BOTH, expand=True, pady=5)
         
-        # Left chart: Revenue Trend
+        # Left chart: Patient Growth (if we have date data)
         left_frame = tk.Frame(charts_frame, bg='white', relief='ridge', bd=1)
         left_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=5)
         
-        tk.Label(left_frame, text="Monthly Revenue Trend", 
+        tk.Label(left_frame, text="Patient Statistics", 
                 font=('Segoe UI', 12, 'bold'), bg='white').pack(pady=5)
         
         fig1 = Figure(figsize=(5, 3.5), dpi=100)
         ax1 = fig1.add_subplot(111)
         
-        months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun']
-        revenue = np.random.randint(5000, 15000, 6)
-        ax1.plot(months, revenue, marker='o', linewidth=2, color='#25a94b')
-        ax1.fill_between(months, revenue, alpha=0.3, color='#25a94b')
-        ax1.set_ylabel('Revenue ($)')
-        ax1.tick_params(axis='x', rotation=45)
+        if not patients_df.empty:
+            # Show gender distribution or age distribution
+            if 'gender' in patients_df.columns:
+                gender_counts = patients_df['gender'].value_counts()
+                if not gender_counts.empty:
+                    ax1.bar(gender_counts.index, gender_counts.values, 
+                           color=['#24a3b7', '#25a94b', '#fcc128'])
+                    ax1.set_title('Gender Distribution')
+                    ax1.set_ylabel('Count')
+                else:
+                    ax1.text(0.5, 0.5, 'No gender data available', 
+                            ha='center', va='center', transform=ax1.transAxes)
+            else:
+                ax1.text(0.5, 0.5, 'No patient data available', 
+                        ha='center', va='center', transform=ax1.transAxes)
+        else:
+            ax1.text(0.5, 0.5, 'No patient data available', 
+                    ha='center', va='center', transform=ax1.transAxes)
         
         canvas1 = FigureCanvasTkAgg(fig1, left_frame)
         canvas1.draw()
         canvas1.get_tk_widget().pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
         
-        # Right chart: Status Distribution
+        # Right chart: Appointment Status (REAL data)
         right_frame = tk.Frame(charts_frame, bg='white', relief='ridge', bd=1)
         right_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=5)
         
@@ -154,24 +207,36 @@ class AnalyticsDashboard:
         fig2 = Figure(figsize=(5, 3.5), dpi=100)
         ax2 = fig2.add_subplot(111)
         
-        status_data = {'Scheduled': 45, 'Completed': 80, 'Cancelled': 15, 'No-Show': 10}
-        colors = ['#fcc128', '#25a94b', '#db2e45', '#6c757d']
-        ax2.pie(status_data.values(), labels=status_data.keys(), autopct='%1.1f%%', colors=colors)
+        if not appointments_df.empty and 'status' in appointments_df.columns:
+            status_counts = appointments_df['status'].value_counts()
+            if not status_counts.empty:
+                colors = {'Scheduled': '#fcc128', 'Completed': '#25a94b', 
+                         'Cancelled': '#db2e45', 'No-Show': '#6c757d'}
+                pie_colors = [colors.get(s, '#6c757d') for s in status_counts.index]
+                ax2.pie(status_counts.values, labels=status_counts.index, 
+                       autopct='%1.1f%%', colors=pie_colors)
+            else:
+                ax2.text(0.5, 0.5, 'No appointment data', 
+                        ha='center', va='center', transform=ax2.transAxes)
+        else:
+            ax2.text(0.5, 0.5, 'No appointment data available', 
+                    ha='center', va='center', transform=ax2.transAxes)
         
         canvas2 = FigureCanvasTkAgg(fig2, right_frame)
         canvas2.draw()
         canvas2.get_tk_widget().pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
     
     def show_patient_analytics(self):
-        """Show patient analytics"""
-        # Create two columns
+        """Show patient analytics with REAL data"""
+        patients_df = self.get_real_patient_data()
+        
         left = tk.Frame(self.content_frame, bg='#f8f9fa')
         left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=5)
         
         right = tk.Frame(self.content_frame, bg='#f8f9fa')
         right.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=5)
         
-        # Age Distribution
+        # Age Distribution (REAL data)
         age_frame = tk.Frame(left, bg='white', relief='ridge', bd=1)
         age_frame.pack(fill=tk.BOTH, expand=True, pady=5)
         
@@ -180,156 +245,308 @@ class AnalyticsDashboard:
         
         fig1 = Figure(figsize=(5, 4), dpi=100)
         ax1 = fig1.add_subplot(111)
-        ages = np.random.normal(45, 15, 100)
-        ax1.hist(ages, bins=15, color='#24a3b7', edgecolor='white', alpha=0.7)
-        ax1.set_xlabel('Age')
-        ax1.set_ylabel('Count')
+        
+        if not patients_df.empty and 'age' in patients_df.columns:
+            ages = patients_df['age'].dropna()
+            if not ages.empty:
+                ax1.hist(ages, bins=min(10, len(ages.unique())), 
+                        color='#24a3b7', edgecolor='white', alpha=0.7)
+                ax1.set_xlabel('Age')
+                ax1.set_ylabel('Count')
+                ax1.set_title('Age Distribution of Patients')
+            else:
+                ax1.text(0.5, 0.5, 'No age data available', 
+                        ha='center', va='center', transform=ax1.transAxes)
+        else:
+            ax1.text(0.5, 0.5, 'No patient data available', 
+                    ha='center', va='center', transform=ax1.transAxes)
         
         canvas1 = FigureCanvasTkAgg(fig1, age_frame)
         canvas1.draw()
         canvas1.get_tk_widget().pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
         
-        # Gender Distribution
+        # Gender Breakdown (REAL data)
         gender_frame = tk.Frame(right, bg='white', relief='ridge', bd=1)
         gender_frame.pack(fill=tk.BOTH, expand=True, pady=5)
         
-        tk.Label(gender_frame, text="Gender Distribution", 
+        tk.Label(gender_frame, text="Gender Breakdown", 
                 font=('Segoe UI', 12, 'bold'), bg='white').pack(pady=5)
         
         fig2 = Figure(figsize=(5, 4), dpi=100)
         ax2 = fig2.add_subplot(111)
-        gender_data = {'Male': 45, 'Female': 50, 'Other': 5}
-        bars = ax2.bar(gender_data.keys(), gender_data.values(), 
-                      color=['#24a3b7', '#25a94b', '#fcc128'])
-        ax2.set_ylabel('Count')
         
-        for bar in bars:
-            height = bar.get_height()
-            ax2.text(bar.get_x() + bar.get_width()/2., height,
-                    f'{int(height)}', ha='center', va='bottom')
+        if not patients_df.empty and 'gender' in patients_df.columns:
+            gender_counts = patients_df['gender'].value_counts()
+            if not gender_counts.empty:
+                bars = ax2.bar(gender_counts.index, gender_counts.values, 
+                              color=['#24a3b7', '#25a94b', '#fcc128'])
+                ax2.set_ylabel('Count')
+                ax2.set_title('Gender Distribution')
+                
+                for bar in bars:
+                    height = bar.get_height()
+                    ax2.text(bar.get_x() + bar.get_width()/2., height,
+                            f'{int(height)}', ha='center', va='bottom')
+            else:
+                ax2.text(0.5, 0.5, 'No gender data available', 
+                        ha='center', va='center', transform=ax2.transAxes)
+        else:
+            ax2.text(0.5, 0.5, 'No patient data available', 
+                    ha='center', va='center', transform=ax2.transAxes)
         
         canvas2 = FigureCanvasTkAgg(fig2, gender_frame)
         canvas2.draw()
         canvas2.get_tk_widget().pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
+        
+        # Patient statistics summary (REAL data)
+        stats_frame = tk.Frame(self.content_frame, bg='white', relief='ridge', bd=1)
+        stats_frame.pack(fill=tk.X, pady=5)
+        
+        tk.Label(stats_frame, text="Patient Statistics Summary", 
+                font=('Segoe UI', 12, 'bold'), bg='white').pack(pady=5)
+        
+        stats_text = tk.Text(stats_frame, height=6, font=('Courier', 10), bg='#f8f9fa')
+        stats_text.pack(fill=tk.X, padx=20, pady=10)
+        
+        if not patients_df.empty:
+            stats = [
+                f"Total Patients: {len(patients_df)}",
+                f"Gender Ratio (M:F): {self.get_gender_ratio(patients_df)}",
+                f"Average Age: {patients_df['age'].mean():.1f} years" if 'age' in patients_df.columns and not patients_df['age'].isna().all() else "Average Age: N/A",
+                f"Age Range: {patients_df['age'].min():.0f} - {patients_df['age'].max():.0f} years" if 'age' in patients_df.columns and not patients_df['age'].isna().all() else "Age Range: N/A"
+            ]
+            stats_text.insert('1.0', '\n'.join(stats))
+        else:
+            stats_text.insert('1.0', 'No patient data available')
+        stats_text.config(state='disabled')
+    
+    def get_gender_ratio(self, df):
+        """Calculate gender ratio from dataframe"""
+        if df.empty or 'gender' not in df.columns:
+            return "N/A"
+        male = len(df[df['gender'] == 'Male'])
+        female = len(df[df['gender'] == 'Female'])
+        if female == 0:
+            return f"{male}:0"
+        return f"{male/female:.1f}:1"
     
     def show_financial_analytics(self):
-        """Show financial analytics"""
-        # Revenue Breakdown
+        """Show financial analytics with REAL data"""
+        invoices_df = self.get_real_invoice_data()
+        
+        if invoices_df.empty:
+            # Show message if no invoice data
+            msg_frame = tk.Frame(self.content_frame, bg='white', relief='ridge', bd=1)
+            msg_frame.pack(fill=tk.BOTH, expand=True, pady=5)
+            tk.Label(msg_frame, text="No Invoice Data Available", 
+                    font=('Segoe UI', 18, 'bold'), fg='#6c757d', bg='white').pack(expand=True)
+            tk.Label(msg_frame, text="Add some invoices to see financial analytics", 
+                    font=('Segoe UI', 12), fg='#6c757d', bg='white').pack()
+            return
+        
+        # Revenue Breakdown by Category (REAL data if 'description' column exists)
         pie_frame = tk.Frame(self.content_frame, bg='white', relief='ridge', bd=1)
         pie_frame.pack(fill=tk.BOTH, expand=True, pady=5)
         
-        tk.Label(pie_frame, text="Revenue Breakdown by Category", 
+        tk.Label(pie_frame, text="Revenue Breakdown", 
                 font=('Segoe UI', 12, 'bold'), bg='white').pack(pady=5)
         
         fig1 = Figure(figsize=(6, 5), dpi=100)
         ax1 = fig1.add_subplot(111)
         
-        categories = ['Consultation', 'Lab Tests', 'Prescriptions', 'Procedures', 'Other']
-        amounts = [15000, 8000, 5000, 12000, 3000]
-        colors = ['#24a3b7', '#25a94b', '#fcc128', '#db2e45', '#6c757d']
-        ax1.pie(amounts, labels=categories, autopct='%1.1f%%', colors=colors)
-        ax1.set_title('Revenue by Category')
+        if 'description' in invoices_df.columns and not invoices_df.empty:
+            # Group by description
+            revenue_by_category = invoices_df.groupby('description')['amount'].sum()
+            if not revenue_by_category.empty:
+                ax1.pie(revenue_by_category.values, labels=revenue_by_category.index, 
+                       autopct='%1.1f%%', colors=['#24a3b7', '#25a94b', '#fcc128', '#db2e45', '#6c757d'])
+                ax1.set_title('Revenue by Category')
+            else:
+                ax1.text(0.5, 0.5, 'No revenue data', ha='center', va='center', transform=ax1.transAxes)
+        else:
+            # If no description, show total revenue
+            total_revenue = invoices_df['amount'].sum() if 'amount' in invoices_df.columns else 0
+            ax1.text(0.5, 0.5, f'Total Revenue: ${total_revenue:,.2f}', 
+                    ha='center', va='center', transform=ax1.transAxes, fontsize=14)
         
         canvas1 = FigureCanvasTkAgg(fig1, pie_frame)
         canvas1.draw()
         canvas1.get_tk_widget().pack(fill=tk.BOTH, expand=True, padx=20, pady=10)
+        
+        # Revenue Summary
+        summary_frame = tk.Frame(self.content_frame, bg='white', relief='ridge', bd=1)
+        summary_frame.pack(fill=tk.X, pady=5)
+        
+        tk.Label(summary_frame, text="Financial Summary", 
+                font=('Segoe UI', 12, 'bold'), bg='white').pack(pady=5)
+        
+        summary_text = tk.Text(summary_frame, height=4, font=('Courier', 10), bg='#f8f9fa')
+        summary_text.pack(fill=tk.X, padx=20, pady=10)
+        
+        if not invoices_df.empty and 'amount' in invoices_df.columns:
+            total = invoices_df['amount'].sum()
+            avg = invoices_df['amount'].mean()
+            count = len(invoices_df)
+            paid = invoices_df[invoices_df['status'] == 'Paid']['amount'].sum() if 'status' in invoices_df.columns else 0
+            
+            summary = [
+                f"Total Revenue: ${total:,.2f}",
+                f"Average Invoice: ${avg:,.2f}",
+                f"Total Invoices: {count}",
+                f"Paid Invoices: ${paid:,.2f}"
+            ]
+            summary_text.insert('1.0', '\n'.join(summary))
+        else:
+            summary_text.insert('1.0', 'No invoice data available')
+        summary_text.config(state='disabled')
     
     def show_appointment_analytics(self):
-        """Show appointment analytics"""
-        # Create two columns
+        """Show appointment analytics with REAL data"""
+        appointments_df = self.get_real_appointment_data()
+        
         left = tk.Frame(self.content_frame, bg='#f8f9fa')
         left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=5)
         
         right = tk.Frame(self.content_frame, bg='#f8f9fa')
         right.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=5)
         
-        # Monthly Trend
-        monthly_frame = tk.Frame(left, bg='white', relief='ridge', bd=1)
-        monthly_frame.pack(fill=tk.BOTH, expand=True, pady=5)
+        # Status Distribution (REAL data)
+        status_frame = tk.Frame(left, bg='white', relief='ridge', bd=1)
+        status_frame.pack(fill=tk.BOTH, expand=True, pady=5)
         
-        tk.Label(monthly_frame, text="Monthly Appointments", 
+        tk.Label(status_frame, text="Appointment Status", 
                 font=('Segoe UI', 12, 'bold'), bg='white').pack(pady=5)
         
         fig1 = Figure(figsize=(5, 4), dpi=100)
         ax1 = fig1.add_subplot(111)
-        months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun']
-        counts = np.random.randint(30, 80, 6)
-        ax1.bar(months, counts, color='#24a3b7', alpha=0.7)
-        ax1.set_ylabel('Appointments')
         
-        canvas1 = FigureCanvasTkAgg(fig1, monthly_frame)
+        if not appointments_df.empty and 'status' in appointments_df.columns:
+            status_counts = appointments_df['status'].value_counts()
+            if not status_counts.empty:
+                colors = {'Scheduled': '#fcc128', 'Completed': '#25a94b', 
+                         'Cancelled': '#db2e45', 'No-Show': '#6c757d'}
+                pie_colors = [colors.get(s, '#6c757d') for s in status_counts.index]
+                ax1.pie(status_counts.values, labels=status_counts.index, 
+                       autopct='%1.1f%%', colors=pie_colors)
+                ax1.set_title('Appointment Status Distribution')
+            else:
+                ax1.text(0.5, 0.5, 'No appointment data', 
+                        ha='center', va='center', transform=ax1.transAxes)
+        else:
+            ax1.text(0.5, 0.5, 'No appointment data available', 
+                    ha='center', va='center', transform=ax1.transAxes)
+        
+        canvas1 = FigureCanvasTkAgg(fig1, status_frame)
         canvas1.draw()
         canvas1.get_tk_widget().pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
         
-        # Peak Hours
-        hours_frame = tk.Frame(right, bg='white', relief='ridge', bd=1)
-        hours_frame.pack(fill=tk.BOTH, expand=True, pady=5)
+        # Appointment Count (REAL data)
+        count_frame = tk.Frame(right, bg='white', relief='ridge', bd=1)
+        count_frame.pack(fill=tk.BOTH, expand=True, pady=5)
         
-        tk.Label(hours_frame, text="Peak Hours", 
+        tk.Label(count_frame, text="Appointment Statistics", 
                 font=('Segoe UI', 12, 'bold'), bg='white').pack(pady=5)
         
         fig2 = Figure(figsize=(5, 4), dpi=100)
         ax2 = fig2.add_subplot(111)
-        hours = ['8AM', '9AM', '10AM', '11AM', '12PM', '1PM', '2PM', '3PM', '4PM', '5PM']
-        patients = np.random.randint(5, 25, 10)
-        ax2.plot(hours, patients, marker='o', linewidth=2, color='#fcc128')
-        ax2.set_xlabel('Time')
-        ax2.set_ylabel('Patients')
-        ax2.tick_params(axis='x', rotation=45)
         
-        canvas2 = FigureCanvasTkAgg(fig2, hours_frame)
+        if not appointments_df.empty:
+            # Show counts by doctor or status
+            if 'doctor_name' in appointments_df.columns:
+                doctor_counts = appointments_df['doctor_name'].value_counts()
+                if not doctor_counts.empty:
+                    ax2.bar(doctor_counts.index[:min(5, len(doctor_counts))], 
+                           doctor_counts.values[:min(5, len(doctor_counts))],
+                           color='#24a3b7', alpha=0.7)
+                    ax2.set_xlabel('Doctor')
+                    ax2.set_ylabel('Appointments')
+                    ax2.set_title('Appointments by Doctor')
+                    ax2.tick_params(axis='x', rotation=45)
+                else:
+                    ax2.text(0.5, 0.5, 'No doctor data', 
+                            ha='center', va='center', transform=ax2.transAxes)
+            else:
+                total = len(appointments_df)
+                ax2.text(0.5, 0.5, f'Total Appointments: {total}', 
+                        ha='center', va='center', transform=ax2.transAxes, fontsize=14)
+        else:
+            ax2.text(0.5, 0.5, 'No appointment data available', 
+                    ha='center', va='center', transform=ax2.transAxes)
+        
+        canvas2 = FigureCanvasTkAgg(fig2, count_frame)
         canvas2.draw()
         canvas2.get_tk_widget().pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
     
     def show_trend_analytics(self):
-        """Show trend analytics with forecasting"""
+        """Show trend analytics with REAL data"""
+        # Get real data for trends
+        patients_df = self.get_real_patient_data()
+        appointments_df = self.get_real_appointment_data()
+        invoices_df = self.get_real_invoice_data()
+        
         forecast_frame = tk.Frame(self.content_frame, bg='white', relief='ridge', bd=1)
         forecast_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
         
-        tk.Label(forecast_frame, text="Patient Volume Forecast (Next 6 Months)", 
+        tk.Label(forecast_frame, text="Data Overview & Trends", 
                 font=('Segoe UI', 14, 'bold'), bg='white').pack(pady=10)
         
         fig = Figure(figsize=(10, 5), dpi=100)
         ax = fig.add_subplot(111)
         
-        # Historical data
-        months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-        historical = np.random.randint(40, 80, 12)
+        # Show real data counts
+        total_patients = len(patients_df)
+        total_appointments = len(appointments_df)
+        total_revenue = invoices_df['amount'].sum() if not invoices_df.empty and 'amount' in invoices_df.columns else 0
         
-        # Forecast (next 6 months)
-        forecast_months = ['Jan 2027', 'Feb 2027', 'Mar 2027', 'Apr 2027', 'May 2027', 'Jun 2027']
-        forecast_values = np.random.randint(70, 100, 6)
+        # Create a bar chart showing data counts
+        categories = ['Patients', 'Appointments']
+        values = [total_patients, total_appointments]
         
-        # Plot historical
-        ax.plot(months, historical, marker='o', linewidth=2, color='#24a3b7', label='Historical')
+        if total_revenue > 0:
+            categories.append('Revenue ($)')
+            values.append(total_revenue)
         
-        # Plot forecast
-        ax.plot(forecast_months, forecast_values, marker='s', linewidth=2, 
-                color='#db2e45', linestyle='--', label='Forecast')
+        bars = ax.bar(categories, values, color=['#24a3b7', '#fcc128', '#25a94b'])
+        ax.set_title('CLINICOM Data Overview')
+        ax.set_ylabel('Count / Amount')
         
-        # Confidence interval
-        upper = forecast_values + 10
-        lower = forecast_values - 10
-        ax.fill_between(forecast_months, lower, upper, alpha=0.2, color='#db2e45')
-        
-        ax.set_xlabel('Month')
-        ax.set_ylabel('Patient Count')
-        ax.set_title('Patient Volume Forecast with Confidence Interval')
-        ax.legend()
-        ax.tick_params(axis='x', rotation=45)
+        # Add value labels on bars
+        for bar in bars:
+            height = bar.get_height()
+            ax.text(bar.get_x() + bar.get_width()/2., height,
+                   f'{height:,.0f}', ha='center', va='bottom')
         
         canvas = FigureCanvasTkAgg(fig, forecast_frame)
         canvas.draw()
         canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True, padx=20, pady=10)
+        
+        # Detailed stats summary
+        stats_frame = tk.Frame(self.content_frame, bg='white', relief='ridge', bd=1)
+        stats_frame.pack(fill=tk.X, pady=5)
+        
+        tk.Label(stats_frame, text="System Statistics", 
+                font=('Segoe UI', 12, 'bold'), bg='white').pack(pady=5)
+        
+        stats_text = tk.Text(stats_frame, height=6, font=('Courier', 10), bg='#f8f9fa')
+        stats_text.pack(fill=tk.X, padx=20, pady=10)
+        
+        stats = [
+            f"Total Patients: {total_patients}",
+            f"Total Appointments: {total_appointments}",
+            f"Total Revenue: ${total_revenue:,.2f}",
+            f"Total Doctors: {len(self.db.fetch_all('SELECT * FROM doctors'))}",
+            f"Total Prescriptions: {len(self.db.fetch_all('SELECT * FROM prescriptions'))}",
+            f"Total Lab Tests: {len(self.db.fetch_all('SELECT * FROM lab_tests'))}",
+            f"Total Invoices: {len(invoices_df)}",
+            f"Total Documents: {len(self.db.fetch_all('SELECT * FROM documents'))}"
+        ]
+        stats_text.insert('1.0', '\n'.join(stats))
+        stats_text.config(state='disabled')
     
     def export_report(self):
         """Export current report"""
         try:
-            from datetime import datetime
             filename = f"analytics_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
-            
-            # Save current figure
-            import matplotlib.pyplot as plt
             plt.savefig(filename, dpi=300, bbox_inches='tight')
             messagebox.showinfo("Success", f"Report exported to {filename}")
         except Exception as e:

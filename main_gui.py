@@ -32,6 +32,8 @@ class DashboardApp:
         self.db = DatabaseManager()
         self.current_user = None
         self.current_frame = None
+        self.current_tree = None  # Store reference to current treeview
+        self.current_content_type = None  # Store current content type
         
         # ===== EXACT COLOR CODES =====
         self.colors = {
@@ -65,6 +67,8 @@ class DashboardApp:
             'light_gray': '#f1f3f5',
             'border': '#dee2e6',
             'text': '#2c3e50',
+            'warning': '#ffc107',
+            'error': '#dc3545',
         }
         
         # Sidebar menu items with Analytics
@@ -456,6 +460,7 @@ class DashboardApp:
             ("Book Appointment", self.book_appointment, self.colors['appointment']),
             ("Add Prescription", self.add_prescription, self.colors['prescription']),
             ("Add Lab Test", self.add_lab_test, self.colors['lab_tests']),
+            ("Add Case History", self.add_case_history, self.colors['case_history']),
             ("Add Invoice", self.add_invoice, self.colors['invoice']),
             ("📊 Analytics", self.show_analytics, self.colors['appointment'])
         ]
@@ -514,6 +519,7 @@ class DashboardApp:
         for widget in self.content_frame.winfo_children():
             widget.destroy()
         
+        self.current_content_type = content_type
         content = self.content_frame
         
         # Title
@@ -576,6 +582,7 @@ class DashboardApp:
             tree_frame.pack(fill=tk.BOTH, expand=True)
             
             tree = ttk.Treeview(tree_frame, columns=config["columns"], show="headings")
+            self.current_tree = tree
             for col in config["columns"]:
                 tree.heading(col, text=col)
                 tree.column(col, width=120)
@@ -583,6 +590,9 @@ class DashboardApp:
             if data:
                 for item in data:
                     tree.insert("", tk.END, values=config["values"](item))
+            
+            # Add double-click functionality - FIXED: Only bind if not in selection mode
+            tree.bind('<Double-Button-1>', lambda e: self.edit_selected_item(content_type))
             
             scrollbar = ttk.Scrollbar(tree_frame, orient=tk.VERTICAL, command=tree.yview)
             tree.configure(yscrollcommand=scrollbar.set)
@@ -606,6 +616,7 @@ class DashboardApp:
             "appointments": ("Book Appointment", self.book_appointment),
             "prescriptions": ("Add Prescription", self.add_prescription),
             "lab_tests": ("Add Lab Test", self.add_lab_test),
+            "case_history": ("Add Case History", self.add_case_history),
             "invoices": ("Add Invoice", self.add_invoice),
             "documents": ("Add Document", self.add_document)
         }
@@ -619,6 +630,31 @@ class DashboardApp:
                            command=cmd)
             btn.pack(side=tk.LEFT, padx=5)
         
+        # Add Edit and Delete buttons for all content types
+        if content_type != "reports" and content_type != "settings":
+            edit_btn = tk.Button(action_frame, text="✏️ Edit Selected",
+                                font=('Segoe UI', 10),
+                                bg=self.colors['warning'], fg='black',
+                                relief='flat', cursor='hand2',
+                                command=lambda: self.edit_selected_item(content_type))
+            edit_btn.pack(side=tk.LEFT, padx=5)
+            
+            delete_btn = tk.Button(action_frame, text="🗑️ Delete Selected",
+                                  font=('Segoe UI', 10),
+                                  bg=self.colors['error'], fg='white',
+                                  relief='flat', cursor='hand2',
+                                  command=lambda: self.delete_selected_item(content_type))
+            delete_btn.pack(side=tk.LEFT, padx=5)
+            
+            # Add "Complete to Case History" button for Appointments
+            if content_type == "appointments":
+                complete_btn = tk.Button(action_frame, text="✅ Complete to Case History",
+                                        font=('Segoe UI', 10),
+                                        bg=self.colors['case_history'], fg='white',
+                                        relief='flat', cursor='hand2',
+                                        command=self.complete_appointment_to_case)
+                complete_btn.pack(side=tk.LEFT, padx=5)
+        
         # Add Analytics button to all views
         if ANALYTICS_AVAILABLE:
             analytics_btn = tk.Button(action_frame, text="📊 Analytics",
@@ -627,6 +663,688 @@ class DashboardApp:
                                      relief='flat', cursor='hand2',
                                      command=self.show_analytics)
             analytics_btn.pack(side=tk.LEFT, padx=5)
+    
+    def get_selected_item(self):
+        """Get the selected item from the current treeview - FIXED"""
+        if not self.current_tree:
+            messagebox.showwarning("No Data", "No data to select from.")
+            return None
+        
+        selected = self.current_tree.selection()
+        if not selected:
+            messagebox.showwarning("No Selection", "Please select an item first.")
+            return None
+        
+        values = self.current_tree.item(selected[0])['values']
+        if not values:
+            return None
+        
+        return values
+    
+    def edit_selected_item(self, content_type):
+        """Edit the selected item"""
+        values = self.get_selected_item()
+        if not values:
+            return
+        
+        # Open edit window based on content type
+        edit_functions = {
+            "doctors": self.edit_doctor_window,
+            "patients": self.edit_patient_window,
+            "appointments": self.edit_appointment_window,
+            "prescriptions": self.edit_prescription_window,
+            "lab_tests": self.edit_lab_test_window,
+            "case_history": self.edit_case_history_window,
+            "documents": self.edit_document_window,
+            "invoices": self.edit_invoice_window
+        }
+        
+        if content_type in edit_functions:
+            edit_functions[content_type](values)
+        else:
+            messagebox.showinfo("Info", f"Editing {content_type} is not yet supported.")
+    
+    def delete_selected_item(self, content_type):
+        """Delete the selected item - FIXED"""
+        values = self.get_selected_item()
+        if not values:
+            return
+        
+        # Get the ID from the first column
+        item_id = values[0]
+        item_name = values[1] if len(values) > 1 else f"ID: {item_id}"
+        
+        if messagebox.askyesno("Confirm Delete", f"Are you sure you want to delete '{item_name}'?\nThis action cannot be undone."):
+            # Map table names to their ID column names
+            id_column_map = {
+                "doctors": "doctor_id",
+                "patients": "patient_id",
+                "appointments": "appointment_id",
+                "prescriptions": "prescription_id",
+                "lab_tests": "test_id",
+                "case_history": "case_id",
+                "documents": "doc_id",
+                "invoices": "invoice_id"
+            }
+            
+            # Get the correct ID column name
+            id_column = id_column_map.get(content_type, f"{content_type[:-1]}_id")
+            query = f"DELETE FROM {content_type} WHERE {id_column} = ?"
+            
+            result = self.db.execute_query(query, (item_id,))
+            
+            if result:
+                messagebox.showinfo("Success", f"{content_type[:-1].title()} deleted successfully!")
+                self.show_content(content_type)
+            else:
+                messagebox.showerror("Error", f"Failed to delete {content_type[:-1]}")
+    
+    def complete_appointment_to_case(self):
+        """Complete an appointment and move it to case history"""
+        values = self.get_selected_item()
+        if not values:
+            return
+        
+        # Get appointment details
+        appointment_id = values[0]
+        patient_name = values[1] if len(values) > 1 else ""
+        doctor_name = values[2] if len(values) > 2 else ""
+        appointment_date = values[3] if len(values) > 3 else ""
+        
+        # Open window to add case history details
+        win = tk.Toplevel(self.root)
+        win.title("Complete to Case History")
+        win.geometry("500x500")
+        win.configure(bg=self.colors['bg'])
+        win.transient(self.root)
+        win.grab_set()
+        
+        # Title
+        tk.Label(win, text="Complete Appointment to Case History", 
+                font=('Segoe UI', 16, 'bold'), 
+                bg=self.colors['bg'], fg=self.colors['text']).pack(pady=15)
+        
+        # Patient info display
+        info_frame = tk.Frame(win, bg=self.colors['light_gray'], relief='flat', bd=1)
+        info_frame.pack(fill=tk.X, padx=20, pady=10)
+        tk.Label(info_frame, text=f"Patient: {patient_name}", 
+                font=('Segoe UI', 11), bg=self.colors['light_gray']).pack(anchor='w', padx=10, pady=5)
+        tk.Label(info_frame, text=f"Doctor: {doctor_name}", 
+                font=('Segoe UI', 11), bg=self.colors['light_gray']).pack(anchor='w', padx=10, pady=5)
+        tk.Label(info_frame, text=f"Date: {appointment_date}", 
+                font=('Segoe UI', 11), bg=self.colors['light_gray']).pack(anchor='w', padx=10, pady=5)
+        
+        # Form fields
+        fields = [
+            ("Diagnosis:", "diagnosis"),
+            ("Treatment:", "treatment"),
+            ("Date (YYYY-MM-DD):", "date"),
+            ("Notes:", "notes")
+        ]
+        
+        entries = {}
+        form_frame = tk.Frame(win, bg=self.colors['bg'])
+        form_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=10)
+        
+        for i, (label, key) in enumerate(fields):
+            tk.Label(form_frame, text=label, bg=self.colors['bg'], 
+                    font=('Segoe UI', 10)).grid(row=i, column=0, pady=5, padx=10, sticky="e")
+            
+            if key == "notes":
+                entry = tk.Text(form_frame, font=('Segoe UI', 10), relief='solid', bd=1, 
+                               height=4, width=30)
+                entry.grid(row=i, column=1, pady=5, padx=10)
+                entries[key] = entry
+            else:
+                entry = tk.Entry(form_frame, font=('Segoe UI', 10), relief='solid', bd=1, width=30)
+                entry.grid(row=i, column=1, pady=5, padx=10)
+                entries[key] = entry
+                
+                # Pre-fill date
+                if key == "date":
+                    entry.insert(0, datetime.now().strftime("%Y-%m-%d"))
+        
+        def submit_case():
+            diagnosis = entries['diagnosis'].get().strip()
+            treatment = entries['treatment'].get().strip()
+            case_date = entries['date'].get().strip()
+            notes = entries['notes'].get("1.0", tk.END).strip()
+            
+            if not diagnosis or not treatment or not case_date:
+                messagebox.showwarning("Incomplete", "Please fill in Diagnosis, Treatment, and Date")
+                return
+            
+            # Get patient ID from appointment
+            patient_id = None
+            for p in self.db.fetch_all("SELECT * FROM patients"):
+                if p['full_name'] == patient_name:
+                    patient_id = p['patient_id']
+                    break
+            
+            if not patient_id:
+                messagebox.showerror("Error", "Patient not found in database")
+                return
+            
+            # Insert into case_history
+            query = """INSERT INTO case_history (patient_id, patient_name, diagnosis, treatment, date, notes) 
+                      VALUES (?, ?, ?, ?, ?, ?)"""
+            params = [patient_id, patient_name, diagnosis, treatment, case_date, notes]
+            result = self.db.execute_query(query, params)
+            
+            if result:
+                # Update appointment status to Completed
+                update_query = "UPDATE appointments SET status = 'Completed' WHERE appointment_id = ?"
+                self.db.execute_query(update_query, (appointment_id,))
+                
+                messagebox.showinfo("Success", "Appointment completed and added to Case History!")
+                win.destroy()
+                self.show_content("appointments")
+            else:
+                messagebox.showerror("Error", "Failed to add to case history")
+        
+        # Submit button
+        tk.Button(win, text="Complete & Add to Case History", 
+                 command=submit_case,
+                 bg=self.colors['case_history'], fg='white', relief='flat',
+                 font=('Segoe UI', 11, 'bold')).pack(pady=20)
+    
+    # ===== EDIT FUNCTIONS =====
+    def edit_doctor_window(self, values):
+        """Edit doctor details"""
+        win = tk.Toplevel(self.root)
+        win.title("Edit Doctor")
+        win.geometry("400x550")
+        win.configure(bg=self.colors['bg'])
+        win.transient(self.root)
+        win.grab_set()
+        
+        doctor_id = values[0]
+        fields = [
+            ("Full Name:", "name", values[1] if len(values) > 1 else ""),
+            ("Specialty:", "specialty", values[2] if len(values) > 2 else ""),
+            ("Contact Number:", "contact", values[3] if len(values) > 3 else ""),
+            ("Email:", "email", values[4] if len(values) > 4 else ""),
+            ("Office Hours:", "hours", values[5] if len(values) > 5 else "9AM-5PM")
+        ]
+        
+        entries = {}
+        for i, (label, key, default) in enumerate(fields):
+            tk.Label(win, text=label, bg=self.colors['bg'], font=('Segoe UI', 10)).grid(row=i, column=0, pady=5, padx=10, sticky="e")
+            entry = tk.Entry(win, font=('Segoe UI', 10), relief='solid', bd=1, width=25)
+            entry.grid(row=i, column=1, pady=5, padx=10)
+            entry.insert(0, default)
+            entries[key] = entry
+        
+        def submit():
+            if not all([entries['name'].get(), entries['specialty'].get(), 
+                       entries['contact'].get(), entries['email'].get()]):
+                messagebox.showwarning("Incomplete", "Please fill required fields")
+                return
+            
+            query = """UPDATE doctors SET full_name=?, specialty=?, contact=?, email=?, hours=? 
+                      WHERE doctor_id=?"""
+            params = [entries['name'].get(), entries['specialty'].get(), 
+                     entries['contact'].get(), entries['email'].get(), 
+                     entries['hours'].get() if entries['hours'].get() else '9AM-5PM',
+                     doctor_id]
+            result = self.db.execute_query(query, params)
+            
+            if result:
+                messagebox.showinfo("Success", f"Doctor updated successfully!")
+                win.destroy()
+                self.show_content("doctors")
+            else:
+                messagebox.showerror("Error", "Failed to update doctor")
+        
+        tk.Button(win, text="Update Doctor", command=submit,
+                 bg=self.colors['doctor'], fg='white', relief='flat',
+                 font=('Segoe UI', 11, 'bold')).grid(row=len(fields), column=0, columnspan=2, pady=20)
+    
+    def edit_patient_window(self, values):
+        """Edit patient details"""
+        win = tk.Toplevel(self.root)
+        win.title("Edit Patient")
+        win.geometry("400x550")
+        win.configure(bg=self.colors['bg'])
+        win.transient(self.root)
+        win.grab_set()
+        
+        patient_id = values[0]
+        fields = [
+            ("Full Name:", "name", values[1] if len(values) > 1 else ""),
+            ("Date of Birth (YYYY-MM-DD):", "dob", values[2] if len(values) > 2 else ""),
+            ("Gender (Male/Female/Other):", "gender", values[3] if len(values) > 3 else ""),
+            ("Contact Number:", "contact", values[4] if len(values) > 4 else ""),
+            ("Address:", "address", values[5] if len(values) > 5 else "")
+        ]
+        
+        entries = {}
+        for i, (label, key, default) in enumerate(fields):
+            tk.Label(win, text=label, bg=self.colors['bg'], font=('Segoe UI', 10)).grid(row=i, column=0, pady=5, padx=10, sticky="e")
+            entry = tk.Entry(win, font=('Segoe UI', 10), relief='solid', bd=1, width=25)
+            entry.grid(row=i, column=1, pady=5, padx=10)
+            entry.insert(0, default)
+            entries[key] = entry
+        
+        def submit():
+            if not all([entries['name'].get(), entries['dob'].get(), entries['gender'].get(), 
+                       entries['contact'].get(), entries['address'].get()]):
+                messagebox.showwarning("Incomplete", "Please fill all fields")
+                return
+            
+            query = """UPDATE patients SET full_name=?, dob=?, gender=?, contact_info=?, address=? 
+                      WHERE patient_id=?"""
+            params = [entries['name'].get(), entries['dob'].get(), entries['gender'].get(), 
+                     entries['contact'].get(), entries['address'].get(), patient_id]
+            result = self.db.execute_query(query, params)
+            
+            if result:
+                messagebox.showinfo("Success", f"Patient updated successfully!")
+                win.destroy()
+                self.show_content("patients")
+            else:
+                messagebox.showerror("Error", "Failed to update patient")
+        
+        tk.Button(win, text="Update Patient", command=submit,
+                 bg=self.colors['patient'], fg='white', relief='flat',
+                 font=('Segoe UI', 11, 'bold')).grid(row=len(fields), column=0, columnspan=2, pady=20)
+    
+    def edit_appointment_window(self, values):
+        """Edit appointment details"""
+        win = tk.Toplevel(self.root)
+        win.title("Edit Appointment")
+        win.geometry("400x500")
+        win.configure(bg=self.colors['bg'])
+        win.transient(self.root)
+        win.grab_set()
+        
+        appointment_id = values[0]
+        fields = [
+            ("Patient Name:", "patient_name", values[1] if len(values) > 1 else ""),
+            ("Doctor Name:", "doctor_name", values[2] if len(values) > 2 else ""),
+            ("Date (YYYY-MM-DD HH:MM):", "date", values[3] if len(values) > 3 else ""),
+            ("Status:", "status", values[4] if len(values) > 4 else "Scheduled"),
+            ("Notes:", "notes", values[5] if len(values) > 5 else "")
+        ]
+        
+        entries = {}
+        for i, (label, key, default) in enumerate(fields):
+            tk.Label(win, text=label, bg=self.colors['bg'], font=('Segoe UI', 10)).grid(row=i, column=0, pady=5, padx=10, sticky="e")
+            entry = tk.Entry(win, font=('Segoe UI', 10), relief='solid', bd=1, width=25)
+            entry.grid(row=i, column=1, pady=5, padx=10)
+            entry.insert(0, default)
+            entries[key] = entry
+        
+        def submit():
+            if not all([entries['patient_name'].get(), entries['doctor_name'].get(), 
+                       entries['date'].get()]):
+                messagebox.showwarning("Incomplete", "Please fill required fields")
+                return
+            
+            query = """UPDATE appointments SET patient_name=?, doctor_name=?, appointment_date=?, 
+                      status=?, notes=? WHERE appointment_id=?"""
+            params = [entries['patient_name'].get(), entries['doctor_name'].get(), 
+                     entries['date'].get(), entries['status'].get(), entries['notes'].get(),
+                     appointment_id]
+            result = self.db.execute_query(query, params)
+            
+            if result:
+                messagebox.showinfo("Success", "Appointment updated successfully!")
+                win.destroy()
+                self.show_content("appointments")
+            else:
+                messagebox.showerror("Error", "Failed to update appointment")
+        
+        tk.Button(win, text="Update Appointment", command=submit,
+                 bg=self.colors['appointment'], fg='white', relief='flat',
+                 font=('Segoe UI', 11, 'bold')).grid(row=len(fields), column=0, columnspan=2, pady=20)
+    
+    def edit_prescription_window(self, values):
+        """Edit prescription details"""
+        win = tk.Toplevel(self.root)
+        win.title("Edit Prescription")
+        win.geometry("400x600")
+        win.configure(bg=self.colors['bg'])
+        win.transient(self.root)
+        win.grab_set()
+        
+        prescription_id = values[0]
+        fields = [
+            ("Patient Name:", "patient_name", values[1] if len(values) > 1 else ""),
+            ("Doctor Name:", "doctor_name", values[2] if len(values) > 2 else ""),
+            ("Medication:", "medication", values[3] if len(values) > 3 else ""),
+            ("Dosage:", "dosage", values[4] if len(values) > 4 else ""),
+            ("Date (YYYY-MM-DD):", "date", values[5] if len(values) > 5 else "")
+        ]
+        
+        entries = {}
+        for i, (label, key, default) in enumerate(fields):
+            tk.Label(win, text=label, bg=self.colors['bg'], font=('Segoe UI', 10)).grid(row=i, column=0, pady=5, padx=10, sticky="e")
+            entry = tk.Entry(win, font=('Segoe UI', 10), relief='solid', bd=1, width=25)
+            entry.grid(row=i, column=1, pady=5, padx=10)
+            entry.insert(0, default)
+            entries[key] = entry
+        
+        def submit():
+            if not all([entries['patient_name'].get(), entries['doctor_name'].get(), 
+                       entries['medication'].get(), entries['dosage'].get(), entries['date'].get()]):
+                messagebox.showwarning("Incomplete", "Please fill all fields")
+                return
+            
+            query = """UPDATE prescriptions SET patient_name=?, doctor_name=?, medication=?, 
+                      dosage=?, date=? WHERE prescription_id=?"""
+            params = [entries['patient_name'].get(), entries['doctor_name'].get(), 
+                     entries['medication'].get(), entries['dosage'].get(), entries['date'].get(),
+                     prescription_id]
+            result = self.db.execute_query(query, params)
+            
+            if result:
+                messagebox.showinfo("Success", "Prescription updated successfully!")
+                win.destroy()
+                self.show_content("prescriptions")
+            else:
+                messagebox.showerror("Error", "Failed to update prescription")
+        
+        tk.Button(win, text="Update Prescription", command=submit,
+                 bg=self.colors['prescription'], fg='white', relief='flat',
+                 font=('Segoe UI', 11, 'bold')).grid(row=len(fields), column=0, columnspan=2, pady=20)
+    
+    def edit_lab_test_window(self, values):
+        """Edit lab test details"""
+        win = tk.Toplevel(self.root)
+        win.title("Edit Lab Test")
+        win.geometry("400x600")
+        win.configure(bg=self.colors['bg'])
+        win.transient(self.root)
+        win.grab_set()
+        
+        test_id = values[0]
+        fields = [
+            ("Patient Name:", "patient_name", values[1] if len(values) > 1 else ""),
+            ("Test Name:", "test_name", values[2] if len(values) > 2 else ""),
+            ("Date (YYYY-MM-DD):", "date", values[3] if len(values) > 3 else ""),
+            ("Result (Normal/Abnormal):", "result", values[4] if len(values) > 4 else ""),
+            ("Notes:", "notes", values[5] if len(values) > 5 else "")
+        ]
+        
+        entries = {}
+        for i, (label, key, default) in enumerate(fields):
+            tk.Label(win, text=label, bg=self.colors['bg'], font=('Segoe UI', 10)).grid(row=i, column=0, pady=5, padx=10, sticky="e")
+            entry = tk.Entry(win, font=('Segoe UI', 10), relief='solid', bd=1, width=25)
+            entry.grid(row=i, column=1, pady=5, padx=10)
+            entry.insert(0, default)
+            entries[key] = entry
+        
+        def submit():
+            if not all([entries['patient_name'].get(), entries['test_name'].get(), 
+                       entries['date'].get(), entries['result'].get()]):
+                messagebox.showwarning("Incomplete", "Please fill all fields")
+                return
+            
+            query = """UPDATE lab_tests SET patient_name=?, test_name=?, date=?, result=?, notes=? 
+                      WHERE test_id=?"""
+            params = [entries['patient_name'].get(), entries['test_name'].get(), 
+                     entries['date'].get(), entries['result'].get(), entries['notes'].get(),
+                     test_id]
+            result = self.db.execute_query(query, params)
+            
+            if result:
+                messagebox.showinfo("Success", "Lab test updated successfully!")
+                win.destroy()
+                self.show_content("lab_tests")
+            else:
+                messagebox.showerror("Error", "Failed to update lab test")
+        
+        tk.Button(win, text="Update Lab Test", command=submit,
+                 bg=self.colors['lab_tests'], fg='white', relief='flat',
+                 font=('Segoe UI', 11, 'bold')).grid(row=len(fields), column=0, columnspan=2, pady=20)
+    
+    def edit_case_history_window(self, values):
+        """Edit case history details"""
+        win = tk.Toplevel(self.root)
+        win.title("Edit Case History")
+        win.geometry("500x550")
+        win.configure(bg=self.colors['bg'])
+        win.transient(self.root)
+        win.grab_set()
+        
+        case_id = values[0]
+        fields = [
+            ("Patient Name:", "patient_name", values[1] if len(values) > 1 else ""),
+            ("Diagnosis:", "diagnosis", values[2] if len(values) > 2 else ""),
+            ("Treatment:", "treatment", values[3] if len(values) > 3 else ""),
+            ("Date (YYYY-MM-DD):", "date", values[4] if len(values) > 4 else "")
+        ]
+        
+        entries = {}
+        notes_value = values[5] if len(values) > 5 else ""
+        
+        for i, (label, key, default) in enumerate(fields):
+            tk.Label(win, text=label, bg=self.colors['bg'], font=('Segoe UI', 10)).grid(row=i, column=0, pady=5, padx=10, sticky="e")
+            entry = tk.Entry(win, font=('Segoe UI', 10), relief='solid', bd=1, width=30)
+            entry.grid(row=i, column=1, pady=5, padx=10)
+            entry.insert(0, default)
+            entries[key] = entry
+        
+        # Notes field (Text widget)
+        tk.Label(win, text="Notes:", bg=self.colors['bg'], font=('Segoe UI', 10)).grid(row=len(fields), column=0, pady=5, padx=10, sticky="e")
+        notes_text = tk.Text(win, font=('Segoe UI', 10), relief='solid', bd=1, height=4, width=30)
+        notes_text.grid(row=len(fields), column=1, pady=5, padx=10)
+        notes_text.insert("1.0", notes_value)
+        
+        def submit():
+            if not all([entries['patient_name'].get(), entries['diagnosis'].get(), 
+                       entries['treatment'].get(), entries['date'].get()]):
+                messagebox.showwarning("Incomplete", "Please fill all fields")
+                return
+            
+            notes = notes_text.get("1.0", tk.END).strip()
+            
+            query = """UPDATE case_history SET patient_name=?, diagnosis=?, treatment=?, 
+                      date=?, notes=? WHERE case_id=?"""
+            params = [entries['patient_name'].get(), entries['diagnosis'].get(), 
+                     entries['treatment'].get(), entries['date'].get(), notes, case_id]
+            result = self.db.execute_query(query, params)
+            
+            if result:
+                messagebox.showinfo("Success", "Case history updated successfully!")
+                win.destroy()
+                self.show_content("case_history")
+            else:
+                messagebox.showerror("Error", "Failed to update case history")
+        
+        tk.Button(win, text="Update Case History", command=submit,
+                 bg=self.colors['case_history'], fg='white', relief='flat',
+                 font=('Segoe UI', 11, 'bold')).grid(row=len(fields)+1, column=0, columnspan=2, pady=20)
+    
+    def edit_document_window(self, values):
+        """Edit document details"""
+        win = tk.Toplevel(self.root)
+        win.title("Edit Document")
+        win.geometry("400x600")
+        win.configure(bg=self.colors['bg'])
+        win.transient(self.root)
+        win.grab_set()
+        
+        doc_id = values[0]
+        fields = [
+            ("Patient Name:", "patient_name", values[1] if len(values) > 1 else ""),
+            ("Document Name:", "doc_name", values[2] if len(values) > 2 else ""),
+            ("Document Type (PDF/Image):", "doc_type", values[3] if len(values) > 3 else ""),
+            ("Date (YYYY-MM-DD):", "date", values[4] if len(values) > 4 else ""),
+            ("Description:", "description", values[5] if len(values) > 5 else "")
+        ]
+        
+        entries = {}
+        for i, (label, key, default) in enumerate(fields):
+            tk.Label(win, text=label, bg=self.colors['bg'], font=('Segoe UI', 10)).grid(row=i, column=0, pady=5, padx=10, sticky="e")
+            entry = tk.Entry(win, font=('Segoe UI', 10), relief='solid', bd=1, width=25)
+            entry.grid(row=i, column=1, pady=5, padx=10)
+            entry.insert(0, default)
+            entries[key] = entry
+        
+        def submit():
+            if not all([entries['patient_name'].get(), entries['doc_name'].get(), 
+                       entries['doc_type'].get(), entries['date'].get()]):
+                messagebox.showwarning("Incomplete", "Please fill all fields")
+                return
+            
+            query = """UPDATE documents SET patient_name=?, doc_name=?, doc_type=?, 
+                      date=?, description=? WHERE doc_id=?"""
+            params = [entries['patient_name'].get(), entries['doc_name'].get(), 
+                     entries['doc_type'].get(), entries['date'].get(), entries['description'].get(),
+                     doc_id]
+            result = self.db.execute_query(query, params)
+            
+            if result:
+                messagebox.showinfo("Success", "Document updated successfully!")
+                win.destroy()
+                self.show_content("documents")
+            else:
+                messagebox.showerror("Error", "Failed to update document")
+        
+        tk.Button(win, text="Update Document", command=submit,
+                 bg=self.colors['documents'], fg='white', relief='flat',
+                 font=('Segoe UI', 11, 'bold')).grid(row=len(fields), column=0, columnspan=2, pady=20)
+    
+    def edit_invoice_window(self, values):
+        """Edit invoice details"""
+        win = tk.Toplevel(self.root)
+        win.title("Edit Invoice")
+        win.geometry("400x600")
+        win.configure(bg=self.colors['bg'])
+        win.transient(self.root)
+        win.grab_set()
+        
+        invoice_id = values[0]
+        fields = [
+            ("Patient Name:", "patient_name", values[1] if len(values) > 1 else ""),
+            ("Amount ($):", "amount", values[2].replace('$', '') if len(values) > 2 else ""),
+            ("Date (YYYY-MM-DD):", "date", values[3] if len(values) > 3 else ""),
+            ("Status (Paid/Pending):", "status", values[4] if len(values) > 4 else ""),
+            ("Description:", "description", values[5] if len(values) > 5 else "")
+        ]
+        
+        entries = {}
+        for i, (label, key, default) in enumerate(fields):
+            tk.Label(win, text=label, bg=self.colors['bg'], font=('Segoe UI', 10)).grid(row=i, column=0, pady=5, padx=10, sticky="e")
+            entry = tk.Entry(win, font=('Segoe UI', 10), relief='solid', bd=1, width=25)
+            entry.grid(row=i, column=1, pady=5, padx=10)
+            entry.insert(0, default)
+            entries[key] = entry
+        
+        def submit():
+            if not all([entries['patient_name'].get(), entries['amount'].get(), 
+                       entries['date'].get(), entries['status'].get()]):
+                messagebox.showwarning("Incomplete", "Please fill all fields")
+                return
+            
+            try:
+                amount = float(entries['amount'].get())
+            except ValueError:
+                messagebox.showerror("Error", "Please enter a valid amount")
+                return
+            
+            query = """UPDATE invoices SET patient_name=?, amount=?, date=?, status=?, description=? 
+                      WHERE invoice_id=?"""
+            params = [entries['patient_name'].get(), amount, entries['date'].get(), 
+                     entries['status'].get(), entries['description'].get(), invoice_id]
+            result = self.db.execute_query(query, params)
+            
+            if result:
+                messagebox.showinfo("Success", "Invoice updated successfully!")
+                win.destroy()
+                self.show_content("invoices")
+            else:
+                messagebox.showerror("Error", "Failed to update invoice")
+        
+        tk.Button(win, text="Update Invoice", command=submit,
+                 bg=self.colors['invoice'], fg='white', relief='flat',
+                 font=('Segoe UI', 11, 'bold')).grid(row=len(fields), column=0, columnspan=2, pady=20)
+    
+    # ===== ADD CASE HISTORY =====
+    def add_case_history(self):
+        """Add new case history entry"""
+        win = tk.Toplevel(self.root)
+        win.title("Add Case History")
+        win.geometry("500x550")
+        win.configure(bg=self.colors['bg'])
+        win.transient(self.root)
+        win.grab_set()
+        
+        # Title
+        tk.Label(win, text="Add Case History", 
+                font=('Segoe UI', 16, 'bold'), 
+                bg=self.colors['bg'], fg=self.colors['text']).pack(pady=15)
+        
+        # Form fields
+        fields = [
+            ("Patient ID:", "patient_id"),
+            ("Patient Name:", "patient_name"),
+            ("Diagnosis:", "diagnosis"),
+            ("Treatment:", "treatment"),
+            ("Date (YYYY-MM-DD):", "date"),
+            ("Notes:", "notes")
+        ]
+        
+        entries = {}
+        form_frame = tk.Frame(win, bg=self.colors['bg'])
+        form_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=10)
+        
+        for i, (label, key) in enumerate(fields):
+            tk.Label(form_frame, text=label, bg=self.colors['bg'], 
+                    font=('Segoe UI', 10)).grid(row=i, column=0, pady=5, padx=10, sticky="e")
+            
+            if key == "notes":
+                entry = tk.Text(form_frame, font=('Segoe UI', 10), relief='solid', bd=1, 
+                               height=4, width=30)
+                entry.grid(row=i, column=1, pady=5, padx=10)
+                entries[key] = entry
+            else:
+                entry = tk.Entry(form_frame, font=('Segoe UI', 10), relief='solid', bd=1, width=30)
+                entry.grid(row=i, column=1, pady=5, padx=10)
+                entries[key] = entry
+                
+                # Pre-fill date
+                if key == "date":
+                    entry.insert(0, datetime.now().strftime("%Y-%m-%d"))
+        
+        def submit():
+            patient_id = entries['patient_id'].get().strip()
+            patient_name = entries['patient_name'].get().strip()
+            diagnosis = entries['diagnosis'].get().strip()
+            treatment = entries['treatment'].get().strip()
+            case_date = entries['date'].get().strip()
+            notes = entries['notes'].get("1.0", tk.END).strip()
+            
+            if not all([patient_id, patient_name, diagnosis, treatment, case_date]):
+                messagebox.showwarning("Incomplete", "Please fill all fields except notes")
+                return
+            
+            try:
+                patient_id = int(patient_id)
+            except ValueError:
+                messagebox.showerror("Error", "Patient ID must be a number")
+                return
+            
+            query = """INSERT INTO case_history (patient_id, patient_name, diagnosis, treatment, date, notes) 
+                      VALUES (?, ?, ?, ?, ?, ?)"""
+            params = [patient_id, patient_name, diagnosis, treatment, case_date, notes]
+            result = self.db.execute_query(query, params)
+            
+            if result:
+                messagebox.showinfo("Success", "Case history added successfully!")
+                win.destroy()
+                self.show_dashboard_content()
+                self.show_content("case_history")
+            else:
+                messagebox.showerror("Error", "Failed to add case history")
+        
+        # Submit button
+        tk.Button(win, text="Add Case History", 
+                 command=submit,
+                 bg=self.colors['case_history'], fg='white', relief='flat',
+                 font=('Segoe UI', 11, 'bold')).pack(pady=20)
     
     def open_view_window(self, content_type):
         """Open a new window for stat card clicks"""
@@ -726,7 +1444,7 @@ class DashboardApp:
         window.destroy()
         self.open_view_window(content_type)
     
-    # ===== ADD FUNCTIONS =====
+    # ===== ADD FUNCTIONS (Existing) =====
     def add_patient(self):
         win = tk.Toplevel(self.root)
         win.title("Add New Patient")
